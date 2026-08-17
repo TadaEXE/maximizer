@@ -12,13 +12,15 @@
     hovered: null,
     hoveredStyle: null,
     drag: null,
-    selected: new Map(),
+    selected: new Set(),
+    selectedMarkers: new Map(),
     rootStyle: null,
     bodyStyle: null,
     scrollX: 0,
     scrollY: 0,
     controls: null,
     glass: null,
+    markerLayer: null,
     label: null,
     confirmButton: null,
     restoreButton: null,
@@ -26,6 +28,11 @@
     shades: [],
     inactivityTimer: null,
     chromeVisible: false,
+    sourceRect: null,
+    focusElements: [],
+    layoutWidth: 0,
+    pageHeight: 0,
+    resizeFrame: null,
   };
 
   function restoreStyle(element, value) {
@@ -56,7 +63,7 @@
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; }
-        .glass, .label, button, .selection, .shade { position: fixed; }
+        .glass, .markers, .marker, .label, button, .selection, .shade { position: fixed; }
         .glass {
           inset: 0;
           z-index: 0;
@@ -86,8 +93,16 @@
         .selection {
           z-index: 2;
           border: 2px solid #8067ff;
-          background: rgba(128, 103, 255, .16);
+          background: transparent;
           box-shadow: 0 0 0 1px rgba(255,255,255,.45), 0 6px 24px rgba(0,0,0,.24);
+        }
+        .markers { inset: 0; z-index: 1; pointer-events: none; }
+        .marker {
+          z-index: 1;
+          border-radius: 3px;
+          background: rgba(180, 159, 255, .2);
+          box-shadow: inset 0 0 0 1px rgba(180, 159, 255, .34);
+          pointer-events: none;
         }
         .shade { z-index: 1; background: #11131a; }
         button {
@@ -124,6 +139,7 @@
       <div class="shade shade-bottom" hidden></div>
       <div class="shade shade-left" hidden></div>
       <div class="glass" hidden></div>
+      <div class="markers"></div>
       <div class="selection" hidden></div>
       <div class="label" hidden>Click, Shift-click, or drag to select</div>
       <button class="confirm" type="button" hidden>Maximize selection <span aria-hidden="true">(Enter)</span></button>
@@ -134,6 +150,7 @@
     document.documentElement.append(host);
     state.controls = host;
     state.glass = shadow.querySelector(".glass");
+    state.markerLayer = shadow.querySelector(".markers");
     state.label = shadow.querySelector(".label");
     state.confirmButton = shadow.querySelector(".confirm");
     state.restoreButton = shadow.querySelector(".restore");
@@ -163,7 +180,7 @@
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
 
-  function drawSelection(rect) {
+  function drawSelection(rect, updateLabel = true) {
     Object.assign(state.selectionBox.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
@@ -171,11 +188,12 @@
       height: `${rect.height}px`,
     });
     state.selectionBox.hidden = false;
-    state.label.textContent = `${Math.round(rect.width)} × ${Math.round(rect.height)} px`;
+    if (updateLabel) state.label.textContent = `${Math.round(rect.width)} × ${Math.round(rect.height)} px`;
   }
 
   function clearSelected() {
-    for (const [element, originalStyle] of state.selected) restoreStyle(element, originalStyle);
+    for (const marker of state.selectedMarkers.values()) marker.remove();
+    state.selectedMarkers.clear();
     state.selected.clear();
     if (state.confirmButton) state.confirmButton.hidden = true;
   }
@@ -183,15 +201,13 @@
   function toggleSelected(element) {
     clearHover();
     if (state.selected.has(element)) {
-      restoreStyle(element, state.selected.get(element));
       state.selected.delete(element);
     } else {
-      state.selected.set(element, element.getAttribute("style"));
-      element.style.setProperty("outline", "3px solid #25c990", "important");
-      element.style.setProperty("outline-offset", "-3px", "important");
+      state.selected.add(element);
     }
     const count = state.selected.size;
     state.confirmButton.hidden = count === 0;
+    refreshSelectedBounds();
     state.label.textContent = count
       ? `${count} element${count === 1 ? "" : "s"} selected · Shift-click to add or remove`
       : "Click, Shift-click, or drag to select";
@@ -203,19 +219,60 @@
     return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };
   }
 
-  function maximizeSelected() {
-    if (state.mode !== "picking" || state.selected.size === 0) return;
+  function selectedBounds() {
     const rects = [...state.selected.keys()].filter((element) => element.isConnected).map(elementRect).filter(Boolean);
-    if (rects.length === 0) {
-      clearSelected();
-      return;
-    }
+    if (rects.length === 0) return null;
     const left = Math.min(...rects.map((rect) => rect.left));
     const top = Math.min(...rects.map((rect) => rect.top));
     const right = Math.max(...rects.map((rect) => rect.right));
     const bottom = Math.max(...rects.map((rect) => rect.bottom));
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function refreshSelectedMarkers() {
+    for (const [element, marker] of state.selectedMarkers) {
+      if (!state.selected.has(element) || !element.isConnected) {
+        marker.remove();
+        state.selectedMarkers.delete(element);
+      }
+    }
+    for (const element of state.selected) {
+      const rect = element.isConnected ? elementRect(element) : null;
+      if (!rect) continue;
+      let marker = state.selectedMarkers.get(element);
+      if (!marker) {
+        marker = document.createElement("div");
+        marker.className = "marker";
+        state.markerLayer.append(marker);
+        state.selectedMarkers.set(element, marker);
+      }
+      Object.assign(marker.style, {
+        left: `${rect.left}px`,
+        top: `${rect.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+      });
+    }
+  }
+
+  function refreshSelectedBounds() {
+    if (state.mode !== "picking" || state.drag?.active) return;
+    refreshSelectedMarkers();
+    const bounds = selectedBounds();
+    if (bounds) drawSelection(bounds, false);
+    else if (state.selectionBox) state.selectionBox.hidden = true;
+  }
+
+  function maximizeSelected() {
+    if (state.mode !== "picking" || state.selected.size === 0) return;
+    const bounds = selectedBounds();
+    if (!bounds) {
+      clearSelected();
+      return;
+    }
+    const focusElements = [...state.selected.keys()].filter((element) => element.isConnected);
     removePickerListeners();
-    maximizeRegion({ left, top, right, bottom, width: right - left, height: bottom - top });
+    maximizeRegion(bounds, focusElements);
   }
 
   function onPointerMove(event) {
@@ -277,7 +334,7 @@
       removePickerListeners();
       const targetRect = elementRect(drag.target);
       if (targetRect) {
-        maximizeRegion(targetRect);
+        maximizeRegion(targetRect, [drag.target]);
       } else {
         state.label.textContent = "That element has no visible area · choose another";
         addPickerListeners();
@@ -289,12 +346,16 @@
     state.glass.addEventListener("pointermove", onPointerMove, true);
     state.glass.addEventListener("pointerdown", onPointerDown, true);
     state.glass.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("scroll", refreshSelectedBounds, true);
+    window.addEventListener("resize", refreshSelectedBounds);
   }
 
   function removePickerListeners() {
     state.glass?.removeEventListener("pointermove", onPointerMove, true);
     state.glass?.removeEventListener("pointerdown", onPointerDown, true);
     state.glass?.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("scroll", refreshSelectedBounds, true);
+    window.removeEventListener("resize", refreshSelectedBounds);
   }
 
   function savePageState() {
@@ -372,43 +433,119 @@
     for (const shade of state.shades) shade.hidden = false;
   }
 
-  function maximizeRegion(rect) {
-    clearHover();
-    clearSelected();
-    state.mode = "maximized";
-    savePageState();
+  function applyRegionLayout() {
+    if (state.mode !== "maximized" || !state.sourceRect) return;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    if (viewportWidth <= 0 || viewportHeight <= 0) return;
 
-    const viewportWidth = document.documentElement.clientWidth;
-    const viewportHeight = document.documentElement.clientHeight;
-    const scale = Math.min(viewportWidth / rect.width, viewportHeight / rect.height);
-    const fittedWidth = rect.width * scale;
-    const fittedHeight = rect.height * scale;
+    const { left: pageLeft, top: pageTop, width, height } = state.sourceRect;
+    const scale = Math.min(viewportWidth / width, viewportHeight / height);
+    const fittedWidth = width * scale;
+    const fittedHeight = height * scale;
     const fittedLeft = (viewportWidth - fittedWidth) / 2;
     const fittedTop = (viewportHeight - fittedHeight) / 2;
-    const pageLeft = rect.left + state.scrollX;
-    const pageTop = rect.top + state.scrollY;
     const translateX = fittedLeft - pageLeft * scale;
     const translateY = fittedTop - pageTop * scale;
-    const pageHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0, viewportHeight);
 
+    document.body.style.setProperty("width", `${state.layoutWidth}px`, "important");
+    document.body.style.setProperty("height", `${state.pageHeight}px`, "important");
+    document.body.style.setProperty(
+      "transform",
+      `matrix(${scale}, 0, 0, ${scale}, ${translateX}, ${translateY})`,
+      "important",
+    );
+    positionShades(fittedLeft, fittedTop, fittedWidth, fittedHeight);
+  }
+
+  function applyMaximizedPageStyles() {
     const bodyStyles = {
       position: "fixed",
       left: "0",
       top: "0",
-      width: `${viewportWidth}px`,
-      height: `${pageHeight}px`,
       "max-width": "none",
       "max-height": "none",
       "transform-origin": "0 0",
-      transform: `matrix(${scale}, 0, 0, ${scale}, ${translateX}, ${translateY})`,
       "z-index": CONTENT_Z_INDEX,
     };
     for (const [property, value] of Object.entries(bodyStyles)) document.body.style.setProperty(property, value, "important");
     document.documentElement.style.setProperty("overflow", "hidden", "important");
     scrollTo(0, 0);
+    applyRegionLayout();
+  }
+
+  function refocusElementsAfterResize() {
+    const elements = state.focusElements.filter((element) => element.isConnected);
+    if (elements.length === 0) {
+      applyRegionLayout();
+      return;
+    }
+
+    restoreStyle(document.documentElement, state.rootStyle);
+    restoreStyle(document.body, state.bodyStyle);
+    scrollTo(state.scrollX, state.scrollY);
+
+    const rects = elements.map(elementRect).filter(Boolean);
+    if (rects.length > 0) {
+      const left = Math.min(...rects.map((rect) => rect.left));
+      const top = Math.min(...rects.map((rect) => rect.top));
+      const right = Math.max(...rects.map((rect) => rect.right));
+      const bottom = Math.max(...rects.map((rect) => rect.bottom));
+      state.scrollX = scrollX;
+      state.scrollY = scrollY;
+      state.sourceRect = {
+        left: left + state.scrollX,
+        top: top + state.scrollY,
+        width: right - left,
+        height: bottom - top,
+      };
+      state.layoutWidth = document.documentElement.clientWidth;
+      state.pageHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0, window.innerHeight);
+    }
+
+    applyMaximizedPageStyles();
+  }
+
+  function scheduleRegionLayout() {
+    if (state.mode !== "maximized") return;
+    cancelAnimationFrame(state.resizeFrame);
+    state.resizeFrame = requestAnimationFrame(() => {
+      state.resizeFrame = null;
+      if (state.focusElements.length > 0) refocusElementsAfterResize();
+      else applyRegionLayout();
+    });
+  }
+
+  function startResizeWatcher() {
+    window.addEventListener("resize", scheduleRegionLayout);
+    window.visualViewport?.addEventListener("resize", scheduleRegionLayout);
+  }
+
+  function stopResizeWatcher() {
+    window.removeEventListener("resize", scheduleRegionLayout);
+    window.visualViewport?.removeEventListener("resize", scheduleRegionLayout);
+    cancelAnimationFrame(state.resizeFrame);
+    state.resizeFrame = null;
+  }
+
+  function maximizeRegion(rect, focusElements = []) {
+    clearHover();
+    clearSelected();
+    state.mode = "maximized";
+    savePageState();
+    state.sourceRect = {
+      left: rect.left + state.scrollX,
+      top: rect.top + state.scrollY,
+      width: rect.width,
+      height: rect.height,
+    };
+    state.focusElements = [...new Set(focusElements)];
+    state.layoutWidth = document.documentElement.clientWidth;
+    state.pageHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0, window.innerHeight);
 
     showRestoreControl();
-    positionShades(fittedLeft, fittedTop, fittedWidth, fittedHeight);
+    applyMaximizedPageStyles();
+    startResizeWatcher();
     startInactivityWatcher();
   }
 
@@ -444,13 +581,15 @@
       hovered: null,
       hoveredStyle: null,
       drag: null,
-      selected: new Map(),
+      selected: new Set(),
+      selectedMarkers: new Map(),
       rootStyle: null,
       bodyStyle: null,
       scrollX: 0,
       scrollY: 0,
       controls: null,
       glass: null,
+      markerLayer: null,
       label: null,
       confirmButton: null,
       restoreButton: null,
@@ -458,6 +597,11 @@
       shades: [],
       inactivityTimer: null,
       chromeVisible: false,
+      sourceRect: null,
+      focusElements: [],
+      layoutWidth: 0,
+      pageHeight: 0,
+      resizeFrame: null,
     });
   }
 
@@ -465,6 +609,7 @@
     if (state.mode !== "maximized") return;
     const { rootStyle, bodyStyle, scrollX: originalX, scrollY: originalY } = state;
     stopInactivityWatcher();
+    stopResizeWatcher();
     restoreStyle(document.documentElement, rootStyle);
     restoreStyle(document.body, bodyStyle);
     state.controls?.remove();
