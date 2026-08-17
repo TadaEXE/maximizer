@@ -25,17 +25,9 @@ main { padding: 20px; }
 }
 
 .logo {
-  display: grid;
   width: 42px;
   height: 42px;
   flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #b8a9ff;
-  font-size: 25px;
-  font-weight: 700;
 }
 
 h1 {
