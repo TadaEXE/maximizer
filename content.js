@@ -63,6 +63,7 @@
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; }
+        :host([data-cursor-hidden]) * { cursor: none !important; }
         .glass, .markers, .marker, .label, button, .selection, .shade { position: fixed; }
         .glass {
           inset: 0;
@@ -104,7 +105,14 @@
           box-shadow: inset 0 0 0 1px rgba(180, 159, 255, .34);
           pointer-events: none;
         }
-        .shade { z-index: 1; background: #11131a; }
+        .shade {
+          z-index: 1;
+          background: #11131a;
+          cursor: default;
+          pointer-events: auto;
+          touch-action: none;
+          user-select: none;
+        }
         button {
           right: 18px;
           top: 18px;
@@ -156,6 +164,15 @@
     state.restoreButton = shadow.querySelector(".restore");
     state.selectionBox = shadow.querySelector(".selection");
     state.shades = [...shadow.querySelectorAll(".shade")];
+    const blockLetterboxInteraction = (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    for (const shade of state.shades) {
+      for (const eventName of ["pointerdown", "pointerup", "click", "dblclick", "contextmenu", "dragstart", "wheel"]) {
+        shade.addEventListener(eventName, blockLetterboxInteraction, { passive: false });
+      }
+    }
     return host;
   }
 
@@ -378,6 +395,7 @@
   function hideMaximizedChrome() {
     if (state.mode !== "maximized" || !state.chromeVisible) return;
     state.chromeVisible = false;
+    state.controls?.setAttribute("data-cursor-hidden", "");
     state.restoreButton?.classList.add("inactive");
     postCursorCommand("hide");
   }
@@ -395,6 +413,7 @@
     if (state.mode !== "maximized") return;
     if (!state.chromeVisible) {
       state.chromeVisible = true;
+      state.controls?.removeAttribute("data-cursor-hidden");
       postCursorCommand("reveal");
       state.restoreButton?.classList.remove("inactive");
     }
