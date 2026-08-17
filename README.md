@@ -20,6 +20,8 @@ A small, dependency-free browser extension that lets you maximize one element or
 
 All three selection modes use the same visual-region strategy, preserving the page's existing DOM relationships and interactivity. The resulting rectangle scales to fit the viewport; unused space is letterboxed when it has a different aspect ratio. The extension restores the original styles and scroll position when you leave maximized mode.
 
+In maximized mode, the cursor and floating Restore control disappear after 1.4 seconds without pointer movement. Moving the pointer—including inside an embedded iframe—reveals them again; **Esc** always restores immediately.
+
 While the picker is active, an interaction shield prevents the page from receiving clicks or touch gestures. This includes native video controls and content inside iframes. For security reasons, a cross-origin iframe is selected as one visual rectangle rather than exposing its internal elements.
 
 ## Current limitations

@@ -6,6 +6,7 @@
   const MAX_Z_INDEX = "2147483647";
   const CONTENT_Z_INDEX = "2147483646";
   const DRAG_THRESHOLD = 6;
+  const INACTIVITY_DELAY = 1400;
   const state = {
     mode: "idle",
     hovered: null,
@@ -23,6 +24,8 @@
     restoreButton: null,
     selectionBox: null,
     shades: [],
+    inactivityTimer: null,
+    chromeVisible: false,
   };
 
   function restoreStyle(element, value) {
@@ -104,6 +107,16 @@
         button:hover { background: #242735; }
         .confirm { background: #6045e8; }
         .confirm:hover { background: #7359f2; }
+        .restore {
+          opacity: 1;
+          transform: translateY(0);
+          transition: opacity .18s ease, transform .18s ease;
+        }
+        .restore.inactive {
+          opacity: 0;
+          transform: translateY(-6px);
+          pointer-events: none;
+        }
         [hidden] { display: none !important; }
       </style>
       <div class="shade shade-top" hidden></div>
@@ -298,6 +311,56 @@
     state.selectionBox.hidden = true;
     state.confirmButton.hidden = true;
     state.restoreButton.hidden = false;
+    state.restoreButton.classList.remove("inactive");
+  }
+
+  function hideMaximizedChrome() {
+    if (state.mode !== "maximized" || !state.chromeVisible) return;
+    state.chromeVisible = false;
+    state.restoreButton?.classList.add("inactive");
+    postCursorCommand("hide");
+  }
+
+  function postCursorCommand(action) {
+    window.postMessage({ source: "maximizer-extension", type: "cursor-command", action, delay: INACTIVITY_DELAY }, "*");
+  }
+
+  function scheduleChromeHide() {
+    clearTimeout(state.inactivityTimer);
+    state.inactivityTimer = setTimeout(hideMaximizedChrome, INACTIVITY_DELAY);
+  }
+
+  function revealMaximizedChrome() {
+    if (state.mode !== "maximized") return;
+    if (!state.chromeVisible) {
+      state.chromeVisible = true;
+      postCursorCommand("reveal");
+      state.restoreButton?.classList.remove("inactive");
+    }
+    scheduleChromeHide();
+  }
+
+  function onFrameActivity(event) {
+    if (event.data?.source === "maximizer-extension" && event.data?.type === "frame-activity") revealMaximizedChrome();
+  }
+
+  function startInactivityWatcher() {
+    document.addEventListener("pointermove", revealMaximizedChrome, true);
+    document.addEventListener("pointerdown", revealMaximizedChrome, true);
+    window.addEventListener("message", onFrameActivity);
+    postCursorCommand("start");
+    state.chromeVisible = false;
+    revealMaximizedChrome();
+  }
+
+  function stopInactivityWatcher() {
+    clearTimeout(state.inactivityTimer);
+    state.inactivityTimer = null;
+    document.removeEventListener("pointermove", revealMaximizedChrome, true);
+    document.removeEventListener("pointerdown", revealMaximizedChrome, true);
+    window.removeEventListener("message", onFrameActivity);
+    postCursorCommand("stop");
+    state.chromeVisible = false;
   }
 
   function positionShades(left, top, width, height) {
@@ -346,6 +409,7 @@
 
     showRestoreControl();
     positionShades(fittedLeft, fittedTop, fittedWidth, fittedHeight);
+    startInactivityWatcher();
   }
 
   function stopPicking() {
@@ -392,12 +456,15 @@
       restoreButton: null,
       selectionBox: null,
       shades: [],
+      inactivityTimer: null,
+      chromeVisible: false,
     });
   }
 
   function restore() {
     if (state.mode !== "maximized") return;
     const { rootStyle, bodyStyle, scrollX: originalX, scrollY: originalY } = state;
+    stopInactivityWatcher();
     restoreStyle(document.documentElement, rootStyle);
     restoreStyle(document.body, bodyStyle);
     state.controls?.remove();
