@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Maximizer</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">↗</span>
+        <div>
+          <h1>Maximizer</h1>
+          <p>Give one part of the page your full attention.</p>
+        </div>
+      </div>
+
+      <button id="toggle" type="button" disabled>
+        <span id="button-icon" aria-hidden="true">⌖</span>
+        <span id="button-label">Pick an element</span>
+      </button>
+      <p id="hint" class="hint">Click, drag a rectangle, or Shift-click several elements. Press Esc to cancel.</p>
+      <p id="error" class="error" role="status" hidden></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
